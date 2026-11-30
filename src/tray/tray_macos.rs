@@ -12,10 +12,10 @@ use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, NSObject, Sel};
 use objc2::{AnyThread, ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSCellImagePosition, NSControlStateValueOff, NSControlStateValueOn, NSEvent,
-    NSEventMask, NSEventType, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
-    NSTextAlignment, NSVariableStatusItemLength,
+    NSEventMask, NSEventType, NSImage, NSMenu, NSMenuItem, NSMenuItemBadge, NSStatusBar,
+    NSStatusItem, NSTextAlignment, NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSData, NSSize, NSString};
+use objc2_foundation::{NSData, NSObjectProtocol, NSSize, NSString};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -651,6 +651,7 @@ unsafe fn add_tray_menu_item(
         TrayMenuItem::Submenu {
             id: _,
             label,
+            badge,
             enabled,
             visible,
             role: _,
@@ -692,6 +693,7 @@ unsafe fn add_tray_menu_item(
                 } else {
                     NSControlStateValueOff
                 });
+                apply_badge(&menu_item, badge.as_deref());
                 menu_item.setEnabled(*enabled);
                 menu.addItem(&menu_item);
             } else {
@@ -703,6 +705,7 @@ unsafe fn add_tray_menu_item(
                 let title = NSString::from_str(label.as_str());
                 let menu_item = NSMenuItem::new(mtm);
                 menu_item.setTitle(&title);
+                apply_badge(&menu_item, badge.as_deref());
                 menu_item.setEnabled(*enabled);
                 menu_item.setSubmenu(Some(&submenu));
                 menu.addItem(&menu_item);
@@ -711,6 +714,18 @@ unsafe fn add_tray_menu_item(
     }
 
     Ok(())
+}
+
+unsafe fn apply_badge(menu_item: &NSMenuItem, badge: Option<&str>) {
+    let Some(badge) = badge.filter(|value| !value.is_empty()) else {
+        return;
+    };
+    if !menu_item.respondsToSelector(sel!(setBadge:)) {
+        return;
+    }
+    let text = NSString::from_str(badge);
+    let native_badge = NSMenuItemBadge::initWithString(NSMenuItemBadge::alloc(), &text);
+    menu_item.setBadge(Some(&native_badge));
 }
 
 #[cfg(test)]

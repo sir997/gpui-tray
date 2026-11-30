@@ -761,6 +761,7 @@ unsafe fn append_tray_menu_item(
         TrayMenuItem::Submenu {
             id: _,
             label,
+            badge,
             enabled,
             visible,
             role: _,
@@ -771,9 +772,13 @@ unsafe fn append_tray_menu_item(
                 return Ok(());
             }
 
+            let display_label = match badge {
+                Some(badge) => std::borrow::Cow::Owned(format!("{label}  {badge}")),
+                None => std::borrow::Cow::Borrowed(label.as_str()),
+            };
             let item_id = item.menu_event_id().map(str::to_owned);
             if children.is_empty() {
-                let label_w = to_wide_null(label);
+                let label_w = to_wide_null(&display_label);
                 let mut flags = MF_STRING;
                 let checked = match toggle_type {
                     Some(TrayToggleType::Checkbox(checked)) => *checked,
@@ -815,7 +820,7 @@ unsafe fn append_tray_menu_item(
                     }
                 }
 
-                let label_w = to_wide_null(label);
+                let label_w = to_wide_null(&display_label);
                 let mut flags = MF_POPUP;
                 if !*enabled {
                     flags |= MF_DISABLED;

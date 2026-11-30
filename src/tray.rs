@@ -27,6 +27,7 @@ pub enum TrayMenuItem {
     Submenu {
         id: Option<String>,
         label: String,
+        badge: Option<String>,
         enabled: bool,
         visible: bool,
         role: TrayMenuItemRole,
@@ -58,6 +59,7 @@ impl TrayMenuItem {
         Self::Submenu {
             id: Some(id.into()),
             label: label.into(),
+            badge: None,
             enabled: true,
             visible: true,
             role: TrayMenuItemRole::Standard,
@@ -70,6 +72,7 @@ impl TrayMenuItem {
         Self::Submenu {
             id: Some(id.into()),
             label: label.into(),
+            badge: None,
             enabled: true,
             visible: true,
             role: TrayMenuItemRole::Standard,
@@ -82,6 +85,7 @@ impl TrayMenuItem {
         Self::Submenu {
             id: Some(id.into()),
             label: label.into(),
+            badge: None,
             enabled: true,
             visible: true,
             role: TrayMenuItemRole::Standard,
@@ -98,12 +102,29 @@ impl TrayMenuItem {
         Self::Submenu {
             id: None,
             label: label.into(),
+            badge: None,
             enabled: false,
             visible: true,
             role: TrayMenuItemRole::Info,
             toggle_type: None,
             children: Vec::new(),
         }
+    }
+
+    /// Sets a right-aligned trailing badge on this menu item.
+    ///
+    /// On macOS 14+, renders via AppKit's native `NSMenuItemBadge` (positioned to the left of the
+    /// submenu disclosure arrow when children are present). On other platforms, appends to the
+    /// label. Passing an empty string clears the badge.
+    pub fn badge(mut self, badge: impl Into<String>) -> Self {
+        if let Self::Submenu {
+            badge: item_badge, ..
+        } = &mut self
+        {
+            let badge = badge.into();
+            *item_badge = (!badge.is_empty()).then_some(badge);
+        }
+        self
     }
 
     pub fn enabled(mut self, enabled: bool) -> Self {
@@ -527,6 +548,23 @@ mod tests {
 
         let follow_up = runtime.try_begin_flush().expect("follow-up flush");
         assert_eq!(follow_up.state.title, "B");
+    }
+
+    #[test]
+    fn menu_item_badge_sets_and_clears_empty_values() {
+        let item = super::TrayMenuItem::menu("helper", "Helper", vec![]).badge("🟢");
+        assert!(matches!(
+            item,
+            super::TrayMenuItem::Submenu {
+                badge: Some(ref badge),
+                ..
+            } if badge == "🟢"
+        ));
+        let cleared = item.badge("");
+        assert!(matches!(
+            cleared,
+            super::TrayMenuItem::Submenu { badge: None, .. }
+        ));
     }
 
     #[test]

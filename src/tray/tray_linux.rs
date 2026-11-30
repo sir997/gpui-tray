@@ -280,6 +280,7 @@ impl DBusMenu {
             }
             TrayMenuItem::Submenu {
                 label,
+                badge,
                 id: _,
                 enabled,
                 visible,
@@ -293,10 +294,14 @@ impl DBusMenu {
                     user_id: item.menu_event_id().map(str::to_owned),
                     ..Default::default()
                 };
+                let display_label = match badge {
+                    Some(badge) => format!("{label}  {badge}"),
+                    None => label.clone(),
+                };
                 node.properties
                     .insert("type", MenuProperty::Type("standard"));
                 node.properties
-                    .insert("label", MenuProperty::Label(label.clone()));
+                    .insert("label", MenuProperty::Label(display_label));
                 node.properties
                     .insert("enabled", MenuProperty::Enabled(*enabled));
                 node.properties
