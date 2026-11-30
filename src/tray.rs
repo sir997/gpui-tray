@@ -17,6 +17,21 @@ pub enum TrayMenuItemRole {
     Info,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayDotColor {
+    Gray,
+    Green,
+    Red,
+    Yellow,
+    Blue,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrayMenuTrailing {
+    Text(String),
+    Dot(TrayDotColor),
+}
+
 /// Item used to describe a tray context menu.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TrayMenuItem {
@@ -27,7 +42,7 @@ pub enum TrayMenuItem {
     Submenu {
         id: Option<String>,
         label: String,
-        badge: Option<String>,
+        trailing: Option<TrayMenuTrailing>,
         enabled: bool,
         visible: bool,
         role: TrayMenuItemRole,
@@ -59,7 +74,7 @@ impl TrayMenuItem {
         Self::Submenu {
             id: Some(id.into()),
             label: label.into(),
-            badge: None,
+            trailing: None,
             enabled: true,
             visible: true,
             role: TrayMenuItemRole::Standard,
@@ -72,7 +87,7 @@ impl TrayMenuItem {
         Self::Submenu {
             id: Some(id.into()),
             label: label.into(),
-            badge: None,
+            trailing: None,
             enabled: true,
             visible: true,
             role: TrayMenuItemRole::Standard,
@@ -85,7 +100,7 @@ impl TrayMenuItem {
         Self::Submenu {
             id: Some(id.into()),
             label: label.into(),
-            badge: None,
+            trailing: None,
             enabled: true,
             visible: true,
             role: TrayMenuItemRole::Standard,
@@ -102,7 +117,7 @@ impl TrayMenuItem {
         Self::Submenu {
             id: None,
             label: label.into(),
-            badge: None,
+            trailing: None,
             enabled: false,
             visible: true,
             role: TrayMenuItemRole::Info,
@@ -111,18 +126,22 @@ impl TrayMenuItem {
         }
     }
 
-    /// Sets a right-aligned trailing badge on this menu item.
+    /// Sets right-aligned trailing text on this menu item.
     ///
-    /// On macOS 14+, renders via AppKit's native `NSMenuItemBadge` (positioned to the left of the
-    /// submenu disclosure arrow when children are present). On other platforms, appends to the
-    /// label. Passing an empty string clears the badge.
-    pub fn badge(mut self, badge: impl Into<String>) -> Self {
-        if let Self::Submenu {
-            badge: item_badge, ..
-        } = &mut self
-        {
-            let badge = badge.into();
-            *item_badge = (!badge.is_empty()).then_some(badge);
+    /// On macOS, uses a right-aligned `NSTextTab` in `attributedTitle` aligned to the menu's
+    /// widest label. Passing an empty string clears the trailing item.
+    pub fn trailing_text(mut self, text: impl Into<String>) -> Self {
+        if let Self::Submenu { trailing, .. } = &mut self {
+            let text = text.into();
+            *trailing = (!text.is_empty()).then_some(TrayMenuTrailing::Text(text));
+        }
+        self
+    }
+
+    /// Sets a right-aligned native semantic status dot on this menu item.
+    pub fn status_dot(mut self, color: TrayDotColor) -> Self {
+        if let Self::Submenu { trailing, .. } = &mut self {
+            *trailing = Some(TrayMenuTrailing::Dot(color));
         }
         self
     }
@@ -551,19 +570,20 @@ mod tests {
     }
 
     #[test]
-    fn menu_item_badge_sets_and_clears_empty_values() {
-        let item = super::TrayMenuItem::menu("helper", "Helper", vec![]).badge("🟢");
+    fn menu_item_trailing_sets_dot_and_clears_empty_text() {
+        let item = super::TrayMenuItem::menu("helper", "Helper", vec![])
+            .status_dot(super::TrayDotColor::Green);
         assert!(matches!(
             item,
             super::TrayMenuItem::Submenu {
-                badge: Some(ref badge),
+                trailing: Some(super::TrayMenuTrailing::Dot(super::TrayDotColor::Green)),
                 ..
-            } if badge == "🟢"
+            }
         ));
-        let cleared = item.badge("");
+        let cleared = item.trailing_text("");
         assert!(matches!(
             cleared,
-            super::TrayMenuItem::Submenu { badge: None, .. }
+            super::TrayMenuItem::Submenu { trailing: None, .. }
         ));
     }
 

@@ -280,7 +280,7 @@ impl DBusMenu {
             }
             TrayMenuItem::Submenu {
                 label,
-                badge,
+                trailing,
                 id: _,
                 enabled,
                 visible,
@@ -294,8 +294,9 @@ impl DBusMenu {
                     user_id: item.menu_event_id().map(str::to_owned),
                     ..Default::default()
                 };
-                let display_label = match badge {
-                    Some(badge) => format!("{label}  {badge}"),
+                let display_label = match trailing {
+                    Some(crate::tray::TrayMenuTrailing::Text(text)) => format!("{label}  {text}"),
+                    Some(crate::tray::TrayMenuTrailing::Dot(_)) => format!("{label}  ●"),
                     None => label.clone(),
                 };
                 node.properties

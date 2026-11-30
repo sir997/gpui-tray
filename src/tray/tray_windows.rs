@@ -761,7 +761,7 @@ unsafe fn append_tray_menu_item(
         TrayMenuItem::Submenu {
             id: _,
             label,
-            badge,
+            trailing,
             enabled,
             visible,
             role: _,
@@ -772,8 +772,13 @@ unsafe fn append_tray_menu_item(
                 return Ok(());
             }
 
-            let display_label = match badge {
-                Some(badge) => std::borrow::Cow::Owned(format!("{label}  {badge}")),
+            let display_label = match trailing {
+                Some(crate::tray::TrayMenuTrailing::Text(text)) => {
+                    std::borrow::Cow::Owned(format!("{label}  {text}"))
+                }
+                Some(crate::tray::TrayMenuTrailing::Dot(_)) => {
+                    std::borrow::Cow::Owned(format!("{label}  ●"))
+                }
                 None => std::borrow::Cow::Borrowed(label.as_str()),
             };
             let item_id = item.menu_event_id().map(str::to_owned);

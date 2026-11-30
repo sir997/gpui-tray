@@ -1,9 +1,9 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 use crate::tray::{
-    TrayClickAction, TrayClickKind, TrayClickPolicy, TrayEvent, TrayEventCallback,
-    TrayEventCallbackSlot, TrayMenuItem, TrayRuntimeState, TrayState, TrayToggleType,
-    VersionedTrayState,
+    TrayClickAction, TrayClickKind, TrayClickPolicy, TrayDotColor, TrayEvent, TrayEventCallback,
+    TrayEventCallbackSlot, TrayMenuItem, TrayMenuTrailing, TrayRuntimeState, TrayState,
+    TrayToggleType, VersionedTrayState,
 };
 use anyhow::{Context as _, Result};
 use gpui::{AsyncApp, MouseButton, Point};
@@ -11,11 +11,15 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, NSObject, Sel};
 use objc2::{AnyThread, ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSCellImagePosition, NSControlStateValueOff, NSControlStateValueOn, NSEvent,
-    NSEventMask, NSEventType, NSImage, NSMenu, NSMenuItem, NSMenuItemBadge, NSStatusBar,
-    NSStatusItem, NSTextAlignment, NSVariableStatusItemLength,
+    NSApplication, NSAttributedStringNSStringDrawing, NSBaselineOffsetAttributeName,
+    NSCellImagePosition, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSEvent,
+    NSEventMask, NSEventType, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSImage,
+    NSMenu, NSMenuItem, NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSStatusBar,
+    NSStatusItem, NSTextAlignment, NSTextTab, NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSData, NSObjectProtocol, NSSize, NSString};
+use objc2_foundation::{
+    NSArray, NSData, NSDictionary, NSMutableAttributedString, NSNumber, NSRange, NSSize, NSString,
+};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -540,10 +544,12 @@ impl TrayPlatform {
             }
 
             let mut next_tag: i64 = 1;
+            let tab_location = trailing_tab_location(items);
             for item in items {
                 add_tray_menu_item(
                     &self.menu,
                     item,
+                    tab_location,
                     &self.handler,
                     &self.target,
                     self.mtm,
@@ -632,9 +638,13 @@ fn fit_icon(size: NSSize, points: f64) -> Result<NSSize> {
     Ok(NSSize::new(size.width * scale, size.height * scale))
 }
 
+const TRAILING_MIN_GAP: f64 = 24.0;
+const DOT_GLYPH: &str = "●";
+
 unsafe fn add_tray_menu_item(
     menu: &NSMenu,
     item: &TrayMenuItem,
+    tab_location: Option<f64>,
     handler: &Handler,
     target: &AnyObject,
     mtm: MainThreadMarker,
@@ -651,7 +661,7 @@ unsafe fn add_tray_menu_item(
         TrayMenuItem::Submenu {
             id: _,
             label,
-            badge,
+            trailing,
             enabled,
             visible,
             role: _,
@@ -693,19 +703,20 @@ unsafe fn add_tray_menu_item(
                 } else {
                     NSControlStateValueOff
                 });
-                apply_badge(&menu_item, badge.as_deref());
+                apply_trailing(&menu_item, label, trailing.as_ref(), tab_location);
                 menu_item.setEnabled(*enabled);
                 menu.addItem(&menu_item);
             } else {
                 let submenu = NSMenu::new(mtm);
+                let child_tab = trailing_tab_location(children);
                 for child in children {
-                    add_tray_menu_item(&submenu, child, handler, target, mtm, next_tag)?;
+                    add_tray_menu_item(&submenu, child, child_tab, handler, target, mtm, next_tag)?;
                 }
 
                 let title = NSString::from_str(label.as_str());
                 let menu_item = NSMenuItem::new(mtm);
                 menu_item.setTitle(&title);
-                apply_badge(&menu_item, badge.as_deref());
+                apply_trailing(&menu_item, label, trailing.as_ref(), tab_location);
                 menu_item.setEnabled(*enabled);
                 menu_item.setSubmenu(Some(&submenu));
                 menu.addItem(&menu_item);
@@ -716,16 +727,145 @@ unsafe fn add_tray_menu_item(
     Ok(())
 }
 
-unsafe fn apply_badge(menu_item: &NSMenuItem, badge: Option<&str>) {
-    let Some(badge) = badge.filter(|value| !value.is_empty()) else {
+fn dot_font(menu_font: &NSFont) -> Retained<NSFont> {
+    let size = (menu_font.pointSize() * 0.65).clamp(8.0, 10.0);
+    NSFont::systemFontOfSize(size)
+}
+
+fn dot_color(color: TrayDotColor) -> Retained<NSColor> {
+    match color {
+        TrayDotColor::Gray => NSColor::systemGrayColor(),
+        TrayDotColor::Green => NSColor::systemGreenColor(),
+        TrayDotColor::Red => NSColor::systemRedColor(),
+        TrayDotColor::Yellow => NSColor::systemYellowColor(),
+        TrayDotColor::Blue => NSColor::systemBlueColor(),
+    }
+}
+
+fn measure_text_width(text: &str, font: &NSFont) -> f64 {
+    let attributed = NSMutableAttributedString::from_nsstring(&NSString::from_str(text));
+    let full = NSRange::new(0, text.encode_utf16().count());
+    unsafe {
+        attributed.addAttribute_value_range(NSFontAttributeName, font.as_ref() as &AnyObject, full);
+    }
+    attributed.size().width
+}
+
+fn trailing_tab_location(items: &[TrayMenuItem]) -> Option<f64> {
+    let has_trailing = items.iter().any(|item| {
+        matches!(
+            item,
+            TrayMenuItem::Submenu {
+                visible: true,
+                trailing: Some(_),
+                ..
+            }
+        )
+    });
+    if !has_trailing {
+        return None;
+    }
+
+    let menu_font = NSFont::menuFontOfSize(0.0);
+    let indicator_font = dot_font(&menu_font);
+    let mut width = 0.0_f64;
+    for item in items {
+        let TrayMenuItem::Submenu {
+            label,
+            trailing,
+            visible: true,
+            ..
+        } = item
+        else {
+            continue;
+        };
+        let label_width = measure_text_width(label, &menu_font);
+        width = width.max(label_width);
+        if let Some(trailing) = trailing {
+            let trailing_width = match trailing {
+                TrayMenuTrailing::Text(text) => measure_text_width(text, &menu_font),
+                TrayMenuTrailing::Dot(_) => measure_text_width(DOT_GLYPH, &indicator_font),
+            };
+            width = width.max(label_width + TRAILING_MIN_GAP + trailing_width);
+        }
+    }
+    Some(width.ceil())
+}
+
+unsafe fn apply_trailing(
+    menu_item: &NSMenuItem,
+    label: &str,
+    trailing: Option<&TrayMenuTrailing>,
+    tab_location: Option<f64>,
+) {
+    let (Some(trailing), Some(location)) = (trailing, tab_location) else {
         return;
     };
-    if !menu_item.respondsToSelector(sel!(setBadge:)) {
-        return;
+    let menu_font = NSFont::menuFontOfSize(0.0);
+    let (suffix, suffix_font, suffix_color, baseline_offset) = match trailing {
+        TrayMenuTrailing::Text(text) => (
+            text.as_str(),
+            menu_font.clone(),
+            NSColor::secondaryLabelColor(),
+            None,
+        ),
+        TrayMenuTrailing::Dot(color) => (
+            DOT_GLYPH,
+            dot_font(&menu_font),
+            dot_color(*color),
+            Some(1.25_f64),
+        ),
+    };
+
+    let full_text = format!("{label}\t{suffix}");
+    let left_len = label.encode_utf16().count();
+    let suffix_start = left_len + 1;
+    let suffix_len = suffix.encode_utf16().count();
+    let total_len = suffix_start + suffix_len;
+
+    let attributed = NSMutableAttributedString::from_nsstring(&NSString::from_str(&full_text));
+    let options = NSDictionary::new();
+    let tab = NSTextTab::initWithTextAlignment_location_options(
+        NSTextTab::alloc(),
+        NSTextAlignment::Right,
+        location,
+        &options,
+    );
+    let tabs = NSArray::from_retained_slice(&[tab]);
+    let paragraph = NSMutableParagraphStyle::new();
+    paragraph.setTabStops(Some(&tabs));
+
+    attributed.addAttribute_value_range(
+        NSFontAttributeName,
+        menu_font.as_ref() as &AnyObject,
+        NSRange::new(0, suffix_start),
+    );
+    attributed.addAttribute_value_range(
+        NSParagraphStyleAttributeName,
+        paragraph.as_ref() as &AnyObject,
+        NSRange::new(0, total_len),
+    );
+
+    let suffix_range = NSRange::new(suffix_start, suffix_len);
+    attributed.addAttribute_value_range(
+        NSFontAttributeName,
+        suffix_font.as_ref() as &AnyObject,
+        suffix_range,
+    );
+    attributed.addAttribute_value_range(
+        NSForegroundColorAttributeName,
+        suffix_color.as_ref() as &AnyObject,
+        suffix_range,
+    );
+    if let Some(offset) = baseline_offset {
+        let offset = NSNumber::new_f64(offset);
+        attributed.addAttribute_value_range(
+            NSBaselineOffsetAttributeName,
+            offset.as_ref() as &AnyObject,
+            suffix_range,
+        );
     }
-    let text = NSString::from_str(badge);
-    let native_badge = NSMenuItemBadge::initWithString(NSMenuItemBadge::alloc(), &text);
-    menu_item.setBadge(Some(&native_badge));
+    menu_item.setAttributedTitle(Some(&attributed));
 }
 
 #[cfg(test)]

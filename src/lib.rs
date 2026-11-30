@@ -3,6 +3,6 @@ mod icon;
 pub mod tray;
 
 pub use tray::{
-    TrayClickAction, TrayClickKind, TrayClickPolicy, TrayEvent, TrayHandle, TrayMenuItem,
-    TrayMenuItemRole, TrayState, TrayToggleType,
+    TrayClickAction, TrayClickKind, TrayClickPolicy, TrayDotColor, TrayEvent, TrayHandle,
+    TrayMenuItem, TrayMenuItemRole, TrayMenuTrailing, TrayState, TrayToggleType,
 };
