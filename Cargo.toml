@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1"
 log = "0.4"
-gpui = { package = "gpui-kit", version = "0.6.1", default-features = false }
+gpui = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

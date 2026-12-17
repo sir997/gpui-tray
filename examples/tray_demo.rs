@@ -219,11 +219,14 @@ fn main() -> anyhow::Result<()> {
             })
             .detach();
 
-            if let Err(error) =
-                cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Example))
-            {
-                eprintln!("failed to open window: {error:#}");
-            }
+            let open_task =
+                cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Example));
+            cx.spawn(async move |_| {
+                if let Err(error) = open_task.await {
+                    eprintln!("failed to open window: {error:#}");
+                }
+            })
+            .detach();
 
             let async_app = cx.to_async();
             let state = build_tray_state(cx.global::<AppState>());
@@ -330,10 +333,18 @@ fn show_window(_: &ShowWindow, cx: &mut App) {
         return;
     }
 
-    if let Err(error) = cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Example)) {
-        eprintln!("failed to open window: {error:#}");
-    }
-    cx.activate(true);
+    let open_task = cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Example));
+    cx.spawn(async move |cx| {
+        match open_task.await {
+            Ok(_) => {
+                cx.update(|cx| cx.activate(true));
+            }
+            Err(error) => {
+                eprintln!("failed to open window: {error:#}");
+            }
+        }
+    })
+    .detach();
 }
 
 #[cfg(target_os = "macos")]
